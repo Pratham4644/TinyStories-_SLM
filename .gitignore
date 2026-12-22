@@ -1,0 +1,92 @@
+# Secrets, tokens, and credentials — never upload these to GitHub or Hugging Face
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+.streamlit/credentials.toml
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+credentials.json
+token.json
+client_secret*.json
+service-account*.json
+.netrc
+.git-credentials
+.huggingface/
+huggingface/token
+hf_token
+hf_token.*
+*.hf_token
+HF_TOKEN
+.gh_token
+.github_token
+
+# Streamlit agent skills (environment-specific symlinks)
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit
+
+# Local editor / agent state
+.cursor/
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Python & tooling
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+pip-wheel-metadata/
+
+# Jupyter / experiment tracking
+.ipynb_checkpoints/
+wandb/
+mlruns/
+runs/
+logs/
+*.log
+outputs/
+lightning_logs/
+tensorboard/
+
+# Training leftovers (keep the published model + tokenizer)
+checkpoints/
+*.ckpt
+optimizer*.pt
+scheduler*.pt
+trainer_state.json
+
+# Hugging Face local cache
+.cache/
+cache/
+huggingface_hub/
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+
+# Keep these published files tracked for GitHub and Hugging Face:
+# app.py
+# tinystories_checkpoint.pt
+# tinystories_bpe.json
