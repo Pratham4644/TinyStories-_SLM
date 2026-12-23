@@ -1,0 +1,18 @@
+{
+  "checkpoint": "tinystories_checkpoint.pt",
+  "step": 600,
+  "device": "GPU",
+  "parameters": 2865728,
+  "vocab_size": 8000,
+  "block_size": 128,
+  "validation_stories": 21990,
+  "validation_tokens": 4692102,
+  "random_baseline_loss": 8.987196820661973,
+  "random_baseline_perplexity": 8000.0,
+  "windows": 36657,
+  "tokens_scored": 4692096,
+  "loss": 3.7824544619657985,
+  "perplexity": 43.92371863387427,
+  "top1_accuracy": 0.30729315853725075,
+  "top5_accuracy": 0.5378638885478899
+}
