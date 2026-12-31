@@ -1,0 +1,8 @@
+torch
+fastapi
+uvicorn[standard]
+tokenizers
+datasets
+tqdm
+numpy
+ipython

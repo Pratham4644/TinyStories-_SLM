@@ -1,12 +1,20 @@
 import math
+from pathlib import Path
+
 import torch
 import torch.nn as nn
-import streamlit as st
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from tokenizers import Tokenizer
 
-# ---------------------------------------------------------
-# 1. Model Architecture (copied from your notebook)
-# ---------------------------------------------------------
+
+BASE_DIR = Path(__file__).resolve().parent
+DIST_DIR = BASE_DIR / "frontend" / "dist"
+
+
 class MultiHeadAttention(nn.Module):
     def __init__(self, embedding_dim, num_heads, block_size):
         super().__init__()
@@ -20,25 +28,18 @@ class MultiHeadAttention(nn.Module):
         self.register_buffer("mask", torch.tril(torch.ones(block_size, block_size)))
 
     def forward(self, x):
-        B, T, C = x.shape
-        Q = self.query(x)
-        K = self.key(x)
-        V = self.value(x)
+        batch_size, sequence_length, embedding_dim = x.shape
+        query = self.query(x).view(batch_size, sequence_length, self.num_heads, self.head_dim).transpose(1, 2)
+        key = self.key(x).view(batch_size, sequence_length, self.num_heads, self.head_dim).transpose(1, 2)
+        value = self.value(x).view(batch_size, sequence_length, self.num_heads, self.head_dim).transpose(1, 2)
 
-        Q = Q.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
-        K = K.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
-        V = V.view(B, T, self.num_heads, self.head_dim).transpose(1, 2)
-
-        scores = Q @ K.transpose(-2, -1)
+        scores = query @ key.transpose(-2, -1)
         scores = scores / math.sqrt(self.head_dim)
-        scores = scores.masked_fill(self.mask[:T, :T] == 0, float("-inf"))
+        scores = scores.masked_fill(self.mask[:sequence_length, :sequence_length] == 0, float("-inf"))
         weights = torch.softmax(scores, dim=-1)
-        output = weights @ V
-
-        output = output.transpose(1, 2).contiguous()
-        output = output.view(B, T, C)
-        output = self.proj(output)
-        return output
+        output = weights @ value
+        output = output.transpose(1, 2).contiguous().view(batch_size, sequence_length, embedding_dim)
+        return self.proj(output)
 
 
 class FeedForward(nn.Module):
@@ -80,26 +81,29 @@ class GPT(nn.Module):
         self.head = nn.Linear(embedding_dim, vocab_size)
 
     def forward(self, x):
-        B, T = x.shape
-        positions = torch.arange(T, device=x.device)
+        batch_size, sequence_length = x.shape
+        positions = torch.arange(sequence_length, device=x.device)
         x = self.token_embedding(x) + self.position_embedding(positions)
         x = self.blocks(x)
         x = self.ln(x)
-        logits = self.head(x)
-        return logits
+        return self.head(x)
 
 
-# ---------------------------------------------------------
-# 2. Load Model & Tokenizer (cached so it loads only once)
-# ---------------------------------------------------------
-@st.cache_resource
+class GenerateRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=500)
+    max_new_tokens: int = Field(default=100, ge=20, le=300)
+    temperature: float = Field(default=0.8, ge=0.1, le=1.5)
+
+
 def load_assets():
     device = "cuda" if torch.cuda.is_available() else "cpu"
-
-    tokenizer = Tokenizer.from_file("tinystories_bpe.json")
+    tokenizer = Tokenizer.from_file(str(BASE_DIR / "tinystories_bpe.json"))
     eos_id = tokenizer.token_to_id("[EOS]")
-
-    checkpoint = torch.load("tinystories_checkpoint.pt", map_location=device, weights_only=True)
+    checkpoint = torch.load(
+        BASE_DIR / "tinystories_checkpoint.pt",
+        map_location=device,
+        weights_only=True,
+    )
     model = GPT(
         vocab_size=checkpoint["vocab_size"],
         embedding_dim=checkpoint["embedding_dim"],
@@ -109,21 +113,31 @@ def load_assets():
     ).to(device)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
-
     return model, tokenizer, eos_id, checkpoint["block_size"], device
 
 
-@torch.no_grad()
-def generate_story(model, tokenizer, eos_id, block_size, device, prompt, max_new_tokens, temperature):
-    ids = tokenizer.encode(prompt).ids
+app = FastAPI(title="TinyStories SLM")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+model, tokenizer, eos_id, block_size, device = load_assets()
+
+
+@torch.inference_mode()
+def generate_story(prompt: str, max_new_tokens: int, temperature: float) -> str:
+    ids = tokenizer.encode(prompt.strip()).ids
     idx = torch.tensor([ids], dtype=torch.long, device=device)
 
     for _ in range(max_new_tokens):
         idx_cond = idx[:, -block_size:]
         logits = model(idx_cond)
         logits = logits[:, -1, :] / temperature
-        probs = torch.softmax(logits, dim=-1)
-        next_token = torch.multinomial(probs, num_samples=1)
+        probabilities = torch.softmax(logits, dim=-1)
+        next_token = torch.multinomial(probabilities, num_samples=1)
         idx = torch.cat((idx, next_token), dim=1)
         if next_token.item() == eos_id:
             break
@@ -131,31 +145,32 @@ def generate_story(model, tokenizer, eos_id, block_size, device, prompt, max_new
     return tokenizer.decode(idx[0].tolist())
 
 
-# ---------------------------------------------------------
-# 3. Streamlit UI
-# ---------------------------------------------------------
-st.set_page_config(page_title="TinyStories SLM", page_icon="📖")
-st.title("TinyStories SLM Generator")
-st.caption("2.8M-parameter GPT trained from scratch on TinyStories")
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "device": device}
 
-model, tokenizer, eos_id, block_size, device = load_assets()
 
-prompt = st.text_area("Starting prompt", value="Once upon a time", height=80)
+@app.post("/api/generate")
+def generate(request: GenerateRequest):
+    if not request.prompt.strip():
+        raise HTTPException(status_code=400, detail="Please enter a prompt.")
+    return {
+        "story": generate_story(
+            request.prompt,
+            request.max_new_tokens,
+            request.temperature,
+        )
+    }
 
-col1, col2 = st.columns(2)
-with col1:
-    max_new_tokens = st.slider("Max new tokens", min_value=20, max_value=300, value=100, step=10)
-with col2:
-    temperature = st.slider("Temperature", min_value=0.1, max_value=1.5, value=0.8, step=0.1)
 
-if st.button("Generate Story", type="primary"):
-    if not prompt.strip():
-        st.warning("Please enter a prompt.")
-    else:
-        with st.spinner("Generating..."):
-            story = generate_story(
-                model, tokenizer, eos_id, block_size, device,
-                prompt, max_new_tokens, temperature
-            )
-        st.subheader("Generated Story")
-        st.write(story)
+if DIST_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=DIST_DIR / "assets"), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_react(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API route not found")
+        index_file = DIST_DIR / "index.html"
+        if index_file.exists():
+            return FileResponse(index_file)
+        raise HTTPException(status_code=404, detail="Frontend build not found")
